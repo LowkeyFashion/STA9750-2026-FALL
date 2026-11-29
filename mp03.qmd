@@ -1,5 +1,861 @@
 ---
-title: "Mini-Project Placeholder"
+title: "Mini-Project 3: Trinidadian and Tobagonian Communities"
+author: "Keon Cyrus"
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-summary: "Show code"
 ---
 
-This is a placeholder for STA9750 Mini-Project 2. Check back soon for more!
+```{r}
+#| label: setup
+#| message: false
+
+library(tidyverse)
+library(tidycensus)
+
+data_dir <- fs::path("data", "mp03")
+fs::dir_create(data_dir)
+
+# Use the same five-year survey for metro areas and small NYC tracts.
+acs_year <- 2024
+community_variables <- c(
+  total = "B01003_001",
+  trini = "B04006_103"
+)
+```
+
+## Data acquisition
+
+```{r}
+#| label: load-cbsa-population
+#| message: false
+
+cbsa_file <- fs::path(
+  data_dir,
+  paste0("acs", acs_year, "_cbsa_trinidadian_tobagonian.csv")
+)
+
+# Save a successful response so rendering does not repeat the download.
+if (!fs::file_exists(cbsa_file)) {
+  if (!nzchar(Sys.getenv("CENSUS_API_KEY"))) {
+    stop("Restart R after installing your Census API key, then rerun this chunk.")
+  }
+
+  cbsa_download <- tidycensus::get_acs(
+    geography = "cbsa",
+    variables = community_variables,
+    year = acs_year,
+    survey = "acs5",
+    geometry = FALSE,
+    output = "tidy"
+  )
+
+  stopifnot(
+    nrow(cbsa_download) > 0,
+    all(c("GEOID", "NAME", "variable", "estimate", "moe") %in%
+          names(cbsa_download)),
+    all(names(community_variables) %in% cbsa_download$variable)
+  )
+  readr::write_csv(cbsa_download, cbsa_file)
+}
+
+CBSA_RAW <- readr::read_csv(
+  cbsa_file,
+  col_types = cols(
+    GEOID = col_character(),
+    NAME = col_character(),
+    variable = col_character(),
+    estimate = col_double(),
+    moe = col_double()
+  ),
+  show_col_types = FALSE
+)
+
+# A repeated geography-variable pair would make the reshape ambiguous.
+stopifnot(
+  nrow(CBSA_RAW) > 0,
+  all(names(community_variables) %in% CBSA_RAW$variable),
+  anyDuplicated(CBSA_RAW[c("GEOID", "variable")]) == 0L
+)
+
+CBSA_POPULATION <- CBSA_RAW |>
+  mutate(estimate = if_else(estimate < 0, NA_real_, estimate)) |>
+  pivot_wider(
+    id_cols = c(GEOID, NAME),
+    names_from = variable,
+    values_from = c(estimate, moe),
+    names_glue = "{variable}_{.value}"
+  ) |>
+  mutate(
+    trini_share = if_else(
+      total_estimate > 0,
+      trini_estimate / total_estimate,
+      NA_real_
+    )
+  )
+
+glimpse(CBSA_POPULATION)
+```
+```{r}
+#| label: load-nyc-tracts
+#| message: false
+
+library(sf)
+
+nyc_tract_file <- fs::path(
+  data_dir,
+  paste0("acs", acs_year, "_nyc_tracts_trini_income_housing.gpkg")
+)
+
+# The five NYC counties: Bronx, Brooklyn, Manhattan, Queens, Staten Island.
+nyc_counties <- c("005", "047", "061", "081", "085")
+
+if (!fs::file_exists(nyc_tract_file)) {
+  nyc_download <- tidycensus::get_acs(
+    geography = "tract",
+    state = "NY",
+    county = nyc_counties,
+    variables = c(
+      total = "B01003_001",
+      trini = "B04006_103",
+      income = "B19013_001",
+      occupied = "B25003_001",
+      renter = "B25003_003"
+    ),
+    year = acs_year,
+    survey = "acs5",
+    geometry = TRUE,
+    output = "wide"
+  )
+
+  stopifnot(
+    inherits(nyc_download, "sf"),
+    nrow(nyc_download) > 0,
+    anyDuplicated(nyc_download$GEOID) == 0L,
+    all(c("totalE", "triniE", "incomeE", "occupiedE", "renterE") %in%
+          names(nyc_download)),
+    setequal(stringr::str_sub(nyc_download$GEOID, 3, 5), nyc_counties)
+  )
+
+  # Publish the cache only after the entire GeoPackage has been written.
+  temporary_cache <- tempfile(tmpdir = data_dir, fileext = ".gpkg")
+  sf::st_write(nyc_download, temporary_cache, layer = "tracts", quiet = TRUE)
+  fs::file_move(temporary_cache, nyc_tract_file)
+}
+
+NYC_TRACTS <- sf::st_read(nyc_tract_file, layer = "tracts", quiet = TRUE) |>
+  rename(
+    total_estimate = totalE,
+    total_moe = totalM,
+    trini_estimate = triniE,
+    trini_moe = triniM,
+    median_household_income = incomeE,
+    income_moe = incomeM,
+    occupied_units = occupiedE,
+    occupied_moe = occupiedM,
+    renter_units = renterE,
+    renter_moe = renterM
+  ) |>
+  mutate(
+    across(
+      c(total_estimate, trini_estimate, median_household_income,
+        occupied_units, renter_units),
+      ~ if_else(.x < 0, NA_real_, as.numeric(.x))
+    ),
+    borough_code = recode(
+      str_sub(GEOID, 3, 5),
+      "061" = "1", "005" = "2", "047" = "3",
+      "081" = "4", "085" = "5"
+    ),
+    borough = recode(
+      borough_code,
+      "1" = "Manhattan", "2" = "Bronx", "3" = "Brooklyn",
+      "4" = "Queens", "5" = "Staten Island"
+    ),
+    bct2020 = paste0(borough_code, str_sub(GEOID, 6, 11)),
+    trini_share = if_else(
+      total_estimate > 0, trini_estimate / total_estimate, NA_real_
+    ),
+    renter_share = if_else(
+      occupied_units > 0, renter_units / occupied_units, NA_real_
+    )
+  ) |>
+  sf::st_transform(2263) |>
+  sf::st_make_valid()
+
+# Income and housing describe all households in a tract, not only our community.
+# Keep tract medians at tract level; do not sum or average them into NTA medians.
+NYC_TRACTS |>
+  sf::st_drop_geometry() |>
+  count(borough, name = "number_of_tracts") |>
+  print()
+```
+
+```{r}
+#| label: load-nyc-neighborhoods
+#| message: false
+
+load_nyc_nta <- function(data_dir = fs::path("data", "mp03")) {
+  fs::dir_create(data_dir)
+  zip_file <- fs::path(data_dir, "nyc_nta2020.zip")
+  extract_dir <- fs::path(data_dir, "nyc_nta2020")
+
+  if (!fs::file_exists(zip_file)) {
+    temporary_zip <- tempfile(tmpdir = data_dir, fileext = ".zip")
+    httr2::request(
+      "https://data.cityofnewyork.us/api/geospatial/9nt8-h7nd"
+    ) |>
+      httr2::req_url_query(method = "export", format = "Shapefile") |>
+      httr2::req_timeout(180) |>
+      httr2::req_retry(max_tries = 3) |>
+      httr2::req_perform(path = temporary_zip)
+
+    members <- utils::unzip(temporary_zip, list = TRUE)$Name
+    stopifnot(any(grepl("[.]shp$", members, ignore.case = TRUE)))
+    fs::file_move(temporary_zip, zip_file)
+  }
+
+  if (!fs::dir_exists(extract_dir)) fs::dir_create(extract_dir)
+  shp_files <- list.files(
+    extract_dir, pattern = "[.]shp$", recursive = TRUE,
+    full.names = TRUE, ignore.case = TRUE
+  )
+  if (length(shp_files) == 0L) {
+    utils::unzip(zip_file, exdir = extract_dir)
+    shp_files <- list.files(
+      extract_dir, pattern = "[.]shp$", recursive = TRUE,
+      full.names = TRUE, ignore.case = TRUE
+    )
+  }
+  stopifnot(length(shp_files) == 1L)
+
+  nta <- sf::st_read(shp_files[[1]], quiet = TRUE) |>
+    rename_with(tolower)
+  stopifnot(all(c("nta2020", "ntaname", "boroname", "ntatype") %in% names(nta)))
+
+  nta |>
+    transmute(
+      nta_code = as.character(nta2020),
+      nta_name = ntaname,
+      nta_borough = boroname,
+      nta_type = as.character(ntatype)
+    ) |>
+    sf::st_transform(2263) |>
+    sf::st_make_valid()
+}
+
+NYC_NTA <- load_nyc_nta(data_dir)
+stopifnot(anyDuplicated(NYC_NTA$nta_code) == 0L)
+```
+
+```{r}
+#| label: aggregate-tracts-to-neighborhoods
+#| message: false
+
+# Assign each tract once, to the neighborhood with the largest overlap.
+# Spatial work uses a local projection in feet, rather than longitude/latitude.
+tract_nta_file <- fs::path(data_dir, paste0("acs", acs_year, "_tract_nta_assignment.csv"))
+
+if (!fs::file_exists(tract_nta_file)) {
+  tract_assignment <- sf::st_join(
+    NYC_TRACTS |> select(GEOID),
+    NYC_NTA |> select(nta_code),
+    largest = TRUE,
+    left = TRUE
+  ) |>
+    sf::st_drop_geometry()
+
+  stopifnot(
+    nrow(tract_assignment) == nrow(NYC_TRACTS),
+    anyDuplicated(tract_assignment$GEOID) == 0L
+  )
+  readr::write_csv(tract_assignment, tract_nta_file)
+}
+
+TRACT_NTA <- readr::read_csv(
+  tract_nta_file,
+  col_types = cols(GEOID = col_character(), nta_code = col_character()),
+  show_col_types = FALSE
+)
+stopifnot(
+  anyDuplicated(TRACT_NTA$GEOID) == 0L,
+  setequal(TRACT_NTA$GEOID, NYC_TRACTS$GEOID)
+)
+
+TRACT_DATA <- NYC_TRACTS |>
+  sf::st_drop_geometry() |>
+  left_join(TRACT_NTA, by = "GEOID", relationship = "one-to-one")
+
+NTA_JOIN_AUDIT <- TRACT_DATA |>
+  summarise(
+    total_tracts = n(),
+    unmatched_tracts = sum(is.na(nta_code)),
+    unmatched_population = sum(total_estimate[is.na(nta_code)], na.rm = TRUE)
+  )
+print(NTA_JOIN_AUDIT)
+
+# Missing inputs remain missing; a partial total must not masquerade as complete.
+sum_complete <- function(x) {
+  if (length(x) == 0L || anyNA(x)) NA_real_ else sum(x)
+}
+
+NTA_TOTALS <- TRACT_DATA |>
+  filter(!is.na(nta_code)) |>
+  group_by(nta_code) |>
+  summarise(
+    total_estimate = sum_complete(total_estimate),
+    trini_estimate = sum_complete(trini_estimate),
+    trini_moe = if (anyNA(trini_moe)) NA_real_ else sqrt(sum(trini_moe^2)),
+    occupied_units = sum_complete(occupied_units),
+    renter_units = sum_complete(renter_units),
+    number_of_tracts = n(),
+    .groups = "drop"
+  ) |>
+  mutate(
+    trini_share = if_else(
+      total_estimate > 0, trini_estimate / total_estimate, NA_real_
+    ),
+    renter_share = if_else(
+      occupied_units > 0, renter_units / occupied_units, NA_real_
+    )
+  )
+
+NTA_POPULATION <- NYC_NTA |>
+  left_join(NTA_TOTALS, by = "nta_code", relationship = "one-to-one")
+
+# Compare residential neighborhoods; park/airport NTAs remain in the full map data.
+NTA_POPULATION |>
+  sf::st_drop_geometry() |>
+  filter(nta_type == "0", total_estimate > 0, !is.na(trini_estimate)) |>
+  arrange(desc(trini_estimate)) |>
+  select(nta_name, nta_borough, total_estimate, trini_estimate, trini_share) |>
+  slice_head(n = 10) |>
+  print()
+```
+```{r}
+#| label: load-nyc-pluto
+
+load_nyc_pluto <- function(data_dir) {
+  cache_file <- fs::path(data_dir, "pluto_lots.csv")
+  lot_types <- readr::cols(
+    bbl = readr::col_character(),
+    borough = readr::col_character(),
+    bct2020 = readr::col_character(),
+    .default = readr::col_double()
+  )
+  if (fs::file_exists(cache_file)) {
+    return(readr::read_csv(cache_file, col_types = lot_types, progress = FALSE))
+  }
+
+  request <- httr2::request("https://data.cityofnewyork.us/resource/64uk-42ks.csv") |>
+    httr2::req_timeout(120) |>
+    httr2::req_retry(max_tries = 4)
+  fetch_csv <- function(query, types) {
+    response <- httr2::req_perform(query)
+    readr::read_csv(I(httr2::resp_body_string(response)), col_types = types,
+                    progress = FALSE)
+  }
+
+  count_query <- httr2::req_url_query(request, `$select` = "count(*) as total")
+  total <- fetch_csv(count_query, readr::cols(total = readr::col_integer()))$total
+  stopifnot(length(total) == 1L, total > 0)
+  fields <- "bbl,borough,bct2020,officearea,resarea,comarea,bldgarea,unitsres,numfloors"
+  page_size <- 25000L
+  offsets <- seq.int(0L, total - 1L, by = page_size)
+  pages <- vector("list", length(offsets))
+  for (i in seq_along(offsets)) {
+    message("Loading PLUTO page ", i, " of ", length(offsets))
+    query <- httr2::req_url_query(
+      request, `$select` = fields, `$order` = ":id",
+      `$limit` = page_size, `$offset` = offsets[i]
+    )
+    pages[[i]] <- fetch_csv(query, lot_types)
+    stopifnot(nrow(pages[[i]]) == min(page_size, total - offsets[i]))
+  }
+
+  lots <- dplyr::bind_rows(pages)
+  stopifnot(nrow(lots) == total)
+  temp_csv <- tempfile(tmpdir = data_dir, fileext = ".csv")
+  on.exit(unlink(temp_csv), add = TRUE)
+  readr::write_csv(lots, temp_csv)
+  fs::file_move(temp_csv, cache_file)
+  lots
+}
+
+PLUTO <- load_nyc_pluto(data_dir)
+PLUTO |>
+  dplyr::count(borough, name = "tax_lots") |>
+  dplyr::arrange(dplyr::desc(tax_lots))
+```
+
+## Exploratory data analysis
+
+### Which NYC census tract has the most office floor area?
+
+```{r}
+#| label: tbl-office-area
+#| tbl-cap: "NYC census tracts with the most office floor area"
+
+office_by_tract <- PLUTO |>
+  filter(grepl("^[1-5][0-9]{6}$", bct2020)) |>
+  group_by(bct2020) |>
+  summarise(office_sq_ft = sum(officearea, na.rm = TRUE), .groups = "drop") |>
+  arrange(desc(office_sq_ft), bct2020)
+
+office_by_tract |>
+  slice_max(office_sq_ft, n = 5, with_ties = TRUE) |>
+  left_join(TRACT_DATA |> select(bct2020, borough, nta_code), by = "bct2020") |>
+  left_join(sf::st_drop_geometry(NYC_NTA) |> select(nta_code, nta_name), by = "nta_code") |>
+  select(bct2020, borough, nta_name, office_sq_ft) |>
+  knitr::kable(
+    col.names = c("Tract code", "Borough", "Neighborhood", "Office area (sq ft)"),
+    format.args = list(big.mark = ",", scientific = FALSE), digits = 0
+  )
+```
+
+### Which NYC neighborhood has the most residential units?
+
+```{r}
+#| label: tbl-residential-units
+#| tbl-cap: "NYC neighborhoods with the most reported residential units"
+
+units_by_tract <- PLUTO |>
+  group_by(bct2020) |>
+  summarise(residential_units = sum(unitsres, na.rm = TRUE), .groups = "drop") |>
+  left_join(TRACT_DATA |> select(bct2020, nta_code),
+            by = "bct2020", relationship = "many-to-one", na_matches = "never")
+
+units_by_neighborhood <- units_by_tract |>
+  filter(!is.na(nta_code)) |>
+  group_by(nta_code) |>
+  summarise(residential_units = sum(residential_units), .groups = "drop") |>
+  left_join(sf::st_drop_geometry(NYC_NTA) |> select(nta_code, nta_name, nta_borough),
+            by = "nta_code", relationship = "one-to-one") |>
+  arrange(desc(residential_units), nta_code)
+
+units_by_neighborhood |>
+  slice_max(residential_units, n = 5, with_ties = TRUE) |>
+  select(nta_name, nta_borough, residential_units) |>
+  knitr::kable(
+    col.names = c("Neighborhood", "Borough", "Residential units"),
+    format.args = list(big.mark = ",", scientific = FALSE), digits = 0
+  )
+```
+
+### Does the densest tract change when housing is measured in units instead of square feet?
+
+```{r}
+#| label: tbl-tract-housing-density
+#| tbl-cap: "Highest tract density under each housing measure"
+
+# Keep the population count at tract level when combining the two sources.
+housing_by_tract <- PLUTO |>
+  filter(!is.na(bct2020)) |>
+  group_by(bct2020) |>
+  summarise(residential_sq_ft = sum(resarea, na.rm = TRUE), .groups = "drop") |>
+  left_join(units_by_tract |> select(bct2020, residential_units),
+            by = "bct2020", relationship = "one-to-one")
+
+tract_density <- TRACT_DATA |>
+  select(bct2020, borough, total_estimate) |>
+  inner_join(housing_by_tract, by = "bct2020", relationship = "one-to-one") |>
+  mutate(
+    per_sq_ft = total_estimate / if_else(residential_sq_ft > 0, residential_sq_ft, NA_real_),
+    per_unit = total_estimate / if_else(residential_units > 0, residential_units, NA_real_)
+  )
+
+density_leaders <- tract_density |>
+  pivot_longer(c(per_sq_ft, per_unit), names_to = "measure", values_to = "density") |>
+  filter(is.finite(density)) |>
+  group_by(measure) |>
+  slice_max(density, n = 1, with_ties = TRUE) |>
+  ungroup() |>
+  mutate(measure = recode(measure, per_sq_ft = "Residents per sq ft",
+                          per_unit = "Residents per unit"))
+
+density_leaders |>
+  select(measure, bct2020, borough, total_estimate, residential_sq_ft, residential_units, density) |>
+  knitr::kable(
+    col.names = c("Measure", "Tract", "Borough", "Est. residents", "Residential sq ft", "Units", "Density"),
+    digits = c(0, 0, 0, 0, 0, 0, 4), format.args = list(big.mark = ",", scientific = FALSE)
+  )
+```
+
+### Which five metro areas outside New York have the highest Trinidadian and Tobagonian ancestry shares?
+
+```{r}
+#| label: fig-metro-ancestry-share
+#| fig-width: 9
+#| fig-height: 4.5
+#| fig-cap: "Estimated share of metro residents reporting Trinidadian and Tobagonian ancestry, 2020–2024 ACS."
+
+top_metro_shares <- CBSA_POPULATION |>
+  filter(str_ends(NAME, " Metro Area"), GEOID != "35620", is.finite(trini_share)) |>
+  arrange(desc(trini_share), GEOID) |>
+  slice_head(n = 5) |>
+  mutate(metro = str_remove(NAME, " Metro Area$"))
+
+ggplot(top_metro_shares, aes(x = trini_share, y = reorder(metro, trini_share))) +
+  geom_col(fill = "#A52A39", width = 0.62) +
+  geom_text(aes(label = scales::percent(trini_share, accuracy = 0.001)),
+            hjust = -0.15, size = 3.7) +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 0.1),
+                     expand = expansion(mult = c(0, 0.22))) +
+    scale_y_discrete(labels = function(x) str_wrap(str_replace_all(x, "-", ", "), width = 32)) +
+  labs(x = "Share of metro population", y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
+```
+
+### Where do residents reporting Trinidadian and Tobagonian ancestry live in the Miami metro area?
+
+```{r}
+#| label: tbl-miami-counties
+#| tbl-cap: "Reported ancestry across the Miami metro area's three counties, 2020–2024 ACS."
+#| message: false
+
+miami_ids <- c("12011", "12086", "12099")
+miami_file <- fs::path(data_dir, paste0("acs", acs_year, "_miami_county_ancestries.csv"))
+
+if (!fs::file_exists(miami_file)) {
+  miami_download <- tidycensus::get_acs(
+    geography = "county", state = "FL",
+    variables = c(community_variables, haitian = "B04006_101", jamaican = "B04006_102"),
+    survey = "acs5", year = acs_year, output = "wide"
+  ) |>
+    filter(GEOID %in% miami_ids)
+  stopifnot(nrow(miami_download) == 3L, setequal(miami_download$GEOID, miami_ids),
+            all(miami_download$totalE > 0),
+            all(miami_download$triniE >= 0), all(miami_download$haitianE >= 0),
+            all(miami_download$jamaicanE >= 0))
+  tmp_miami <- tempfile(tmpdir = data_dir, fileext = ".csv")
+  readr::write_csv(miami_download, tmp_miami)
+  fs::file_move(tmp_miami, miami_file)
+}
+
+miami_counties <- readr::read_csv(miami_file, col_types = cols(GEOID = col_character())) |>
+  mutate(county = str_remove(NAME, " County, Florida$"),
+         metro_community_share = triniE / sum(triniE)) |>
+  arrange(desc(triniE))
+
+miami_counties |>
+  transmute(county, triniE, metro_share = scales::percent(metro_community_share, accuracy = 0.1),
+            trini_local = scales::percent(triniE / totalE, accuracy = 0.01),
+            haitian_local = scales::percent(haitianE / totalE, accuracy = 0.01),
+            jamaican_local = scales::percent(jamaicanE / totalE, accuracy = 0.01)) |>
+  knitr::kable(col.names = c("County", "Trinidadian and Tobagonian residents",
+                             "Share of metro's Trini community", "Trini (% of county)",
+                             "Haitian (% of county)", "Jamaican (% of county)"),
+               format.args = list(big.mark = ",", scientific = FALSE))
+```
+
+### Where does the U.S. Trinidadian and Tobagonian community live?
+
+```{r}
+#| label: tbl-us-community-shares
+#| tbl-cap: "Distribution of residents reporting Trinidadian and Tobagonian ancestry, 2020–2024 ACS. Major metro areas have at least 1 million residents."
+#| message: false
+
+us_file <- fs::path(data_dir, paste0("acs", acs_year, "_us_trini.csv"))
+if (!fs::file_exists(us_file)) {
+  us_download <- tidycensus::get_acs(
+    geography = "us", variables = community_variables["trini"],
+    year = acs_year, survey = "acs5"
+  )
+  stopifnot(nrow(us_download) == 1L, us_download$estimate > 0)
+  tmp_us <- tempfile(tmpdir = data_dir, fileext = ".csv")
+  readr::write_csv(us_download, tmp_us)
+  fs::file_move(tmp_us, us_file)
+}
+us_trini <- readr::read_csv(us_file, show_col_types = FALSE)$estimate
+
+# The U.S. estimate covers the 50 states and DC.
+major_metros <- CBSA_POPULATION |>
+  filter(str_ends(NAME, " Metro Area"), !str_ends(NAME, ", PR Metro Area"),
+         total_estimate >= 1e6)
+
+ny_metro_trini <- major_metros |> filter(GEOID == "35620") |> pull(trini_estimate)
+other_metros_trini <- major_metros |> filter(GEOID != "35620") |> pull(trini_estimate) |> sum()
+elsewhere_trini <- us_trini - ny_metro_trini - other_metros_trini
+stopifnot(length(ny_metro_trini) == 1L, is.finite(elsewhere_trini), elsewhere_trini >= 0)
+
+tibble(
+  Area = c("New York metro", "Other major U.S. metros combined", "Rest of the U.S."),
+  Residents = c(ny_metro_trini, other_metros_trini, elsewhere_trini),
+  `Share of U.S. community` = scales::percent(Residents / us_trini, accuracy = 0.1)
+) |>
+  knitr::kable(format.args = list(big.mark = ",", scientific = FALSE), digits = 0)
+```
+
+**U.S. community estimate** · `r scales::comma(us_trini)` residents
+
+**New York City (five boroughs) share of the U.S. community** · `r scales::percent(sum(TRACT_DATA$trini_estimate) / us_trini, accuracy = 0.1)`
+
+### How does population vary with the number of residential units in NYC census tracts?
+
+```{r}
+#| label: fig-tract-housing
+#| fig-cap: "NYC census tracts by residential units and estimated population. The red line shows the citywide linear fit."
+#| fig-width: 8
+#| fig-height: 5
+#| message: false
+
+housing_points <- tract_density |>
+  filter(is.finite(residential_units), is.finite(total_estimate)) |>
+  mutate(hover_text = paste0(
+    borough, " · Tract ", bct2020,
+    "\nResidential units: ", scales::comma(residential_units),
+    "\nEstimated residents: ", scales::comma(total_estimate)
+  ))
+
+housing_r <- with(housing_points, cor(residential_units, total_estimate))
+housing_plot <- ggplot(housing_points, aes(residential_units, total_estimate)) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, colour = "#A52A39", linewidth = 0.8) +
+  scale_x_continuous(labels = scales::label_comma()) +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(x = "Residential units (PLUTO)", y = "Estimated residents (ACS)",
+       subtitle = sprintf("%s tracts   |   Pearson correlation = %.2f",
+                          scales::comma(nrow(housing_points)), housing_r)) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank())
+
+if ((interactive() || knitr::is_html_output()) && requireNamespace("ggiraph", quietly = TRUE)) {
+  hover_plot <- housing_plot +
+    ggiraph::geom_point_interactive(aes(tooltip = hover_text, data_id = bct2020),
+                                    colour = "#263F52", alpha = 0.40, size = 1.7)
+  ggiraph::girafe(ggobj = hover_plot, width_svg = 8, height_svg = 5)
+} else {
+  housing_plot + geom_point(colour = "#263F52", alpha = 0.40, size = 1.7)
+}
+```
+
+### Which NYC neighborhoods have the buildings with the most recorded floors?
+
+```{r}
+#| label: tbl-neighborhood-floors
+#| tbl-cap: "Maximum recorded floors by neighborhood. The ranking excludes a PLUTO value of 342.87 floors at 1454 39th Street."
+
+tract_floor_counts <- PLUTO |>
+  filter(!is.na(bct2020), is.finite(numfloors), numfloors > 0) |>
+  # The site plan for Brooklyn block 5346, lot 17 shows a four-story warehouse.
+  # NYSDEC project C224311, Final Engineering Report, Appendix I (plot plan).
+  filter(!(sub("[.]0+$", "", bbl) %in% "3053460017" & near(numfloors, 342.87))) |>
+  group_by(bct2020) |>
+  summarise(max_floors = max(numfloors), .groups = "drop")
+
+top_neighborhood_floors <- tract_floor_counts |>
+  inner_join(TRACT_DATA |> select(bct2020, nta_code), by = "bct2020",
+             relationship = "one-to-one") |>
+  filter(!is.na(nta_code)) |>
+  group_by(nta_code) |>
+  summarise(max_floors = max(max_floors), .groups = "drop") |>
+  slice_max(max_floors, n = 5, with_ties = TRUE) |>
+  inner_join(sf::st_drop_geometry(NYC_NTA) |> select(nta_code, nta_name, nta_borough),
+             by = "nta_code", relationship = "one-to-one") |>
+  arrange(desc(max_floors), nta_name)
+
+top_neighborhood_floors |>
+  select(nta_name, nta_borough, max_floors) |>
+  knitr::kable(col.names = c("Neighborhood", "Borough", "Most floors recorded"))
+```
+### How does population density vary across New York City?
+
+```{r}
+#| label: fig-nyc-tract-density
+#| fig-width: 11
+#| fig-height: 6
+#| fig-cap: "Estimated residents per square mile of land, 2020–2024 ACS and 2024 Census Gazetteer. Tracts with zero land area have no density value."
+#| message: false
+
+land_file <- fs::path(data_dir, paste0("acs", acs_year, "_nyc_tract_land.csv"))
+if (!fs::file_exists(land_file)) {
+  gaz_url <- sprintf(
+    "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/%1$d_Gazetteer/%1$d_gaz_tracts_36.txt",
+    acs_year
+  )
+  response <- httr2::request(gaz_url) |> httr2::req_retry(max_tries = 3) |> httr2::req_perform()
+  land <- readr::read_tsv(I(httr2::resp_body_string(response)),
+                          col_types = cols_only(GEOID = col_character(), ALAND = col_double())) |>
+    filter(GEOID %in% NYC_TRACTS$GEOID)
+  stopifnot(setequal(land$GEOID, NYC_TRACTS$GEOID), !anyDuplicated(land$GEOID),
+            all(is.finite(land$ALAND) & land$ALAND >= 0))
+  tmp_land <- tempfile(tmpdir = data_dir)
+  readr::write_csv(land, tmp_land)
+  fs::file_move(tmp_land, land_file)
+}
+tract_land <- readr::read_csv(land_file, col_types = cols(GEOID = col_character(), ALAND = col_double()))
+density_map_data <- NYC_TRACTS |>
+  left_join(tract_land, by = "GEOID", relationship = "one-to-one") |>
+  mutate(land_sq_mi = ALAND / 1609.344^2,
+         density = total_estimate / if_else(land_sq_mi > 0, land_sq_mi, NA_real_),
+         tract_tip = paste0(borough, " · Tract ", bct2020, "\n",
+                            if_else(is.na(density), "Density unavailable",
+                                    paste(scales::comma(density, accuracy = 1), "residents per sq mi"))))
+
+density_map <- ggplot(density_map_data) +
+  scale_fill_gradient(low = "#fff4df", high = "#871438", transform = "sqrt",
+                      breaks = c(0, 25000, 100000, 250000), labels = scales::label_comma(),
+                      na.value = "grey85", name = "Residents per sq mi") +
+  coord_sf(datum = NA) + theme_void(base_size = 11) +
+  theme(legend.position = "bottom") + labs(title = "Population density")
+
+if ((interactive() || knitr::is_html_output()) &&
+    requireNamespace("ggiraph", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE)) {
+  map_panel <- density_map +
+    ggiraph::geom_sf_interactive(aes(fill = density, tooltip = tract_tip, data_id = bct2020),
+                                 colour = NA)
+  linked_points <- housing_points |>
+    filter(bct2020 %in% density_map_data$bct2020[is.finite(density_map_data$density)])
+  scatter_panel <- ggplot(linked_points, aes(residential_units, total_estimate)) +
+    ggiraph::geom_point_interactive(aes(tooltip = hover_text, data_id = bct2020),
+                                    colour = "#263F52", alpha = 0.5, size = 1.7) +
+    scale_x_continuous(labels = scales::label_comma()) +
+    scale_y_continuous(labels = scales::label_comma()) +
+    labs(title = "Housing and population", x = "Residential units", y = "Estimated residents") +
+    theme_minimal(base_size = 11)
+  linked <- patchwork::wrap_plots(map_panel, scatter_panel, nrow = 1)
+  ggiraph::girafe(ggobj = linked, width_svg = 11, height_svg = 6,
+                  options = list(ggiraph::opts_hover(css = "fill:#00776f;stroke:#003b35;stroke-width:2px;opacity:1;")))
+} else {
+  density_map + geom_sf(aes(fill = density), colour = NA)
+}
+```
+
+### How many New Yorkers live in primarily commercial census tracts?
+
+```{r}
+#| label: tbl-commercial-tracts
+#| tbl-cap: "NYC residents by tract land use. Primarily commercial means more than 50% of reported building floor area is commercial."
+
+# Use the same lots for both sums. Require a positive building area and a reported
+# commercial area between zero and the building's total floor area.
+tract_floor_use <- PLUTO |>
+  filter(!is.na(bct2020), bldgarea > 0, between(comarea, 0, bldgarea)) |>
+  group_by(bct2020) |>
+  summarise(commercial_share = sum(comarea) / sum(bldgarea), .groups = "drop")
+
+commercial_summary <- TRACT_DATA |>
+  select(bct2020, total_estimate) |>
+  left_join(tract_floor_use, by = "bct2020", relationship = "one-to-one") |>
+  mutate(category = case_when(
+    is.na(commercial_share) ~ "Insufficient floor area data",
+    commercial_share > 0.50 ~ "Primarily commercial",
+    .default = "At most 50% commercial"
+  )) |>
+  group_by(category) |>
+  summarise(tracts = n(), residents = sum(total_estimate), .groups = "drop") |>
+  mutate(city_share = residents / sum(residents)) |>
+  arrange(match(category, c("Primarily commercial", "At most 50% commercial",
+                            "Insufficient floor area data")))
+
+commercial_summary |>
+  mutate(city_share = scales::percent(city_share, accuracy = 0.01)) |>
+  knitr::kable(col.names = c("Tract category", "Tracts", "Estimated residents", "Share of NYC"),
+               format.args = list(big.mark = ",", scientific = FALSE), digits = 0)
+```
+
+## Atlas of American Communities
+
+```{r}
+#| label: fig-atlas-communities
+#| fig-width: 11
+#| fig-height: 6
+#| message: false
+#| fig-cap: "Trinidadian and Tobagonian ancestry in NYC and the Miami metro area. Estimates from the 2020–2024 American Community Survey."
+
+atlas_neighborhoods <- NTA_POPULATION |>
+  mutate(resident_share = if_else(nta_type == "0", trini_share, NA_real_))
+
+ny_atlas_map <- ggplot(atlas_neighborhoods) +
+  geom_sf(aes(fill = resident_share), colour = "white", linewidth = 0.08) +
+  scale_fill_gradient(low = "#fff3de", high = "#921437", na.value = "grey88",
+                      labels = scales::label_percent(accuracy = 1),
+                      name = "Share of neighborhood residents") +
+  labs(title = "New York City", subtitle = "Residential neighborhoods") +
+  theme_void(base_size = 11) +
+  theme(legend.position = "bottom", legend.title.position = "top")
+
+miami_boundary_file <- fs::path(data_dir, paste0("miami_counties_", acs_year, ".gpkg"))
+if (!fs::file_exists(miami_boundary_file)) {
+  counties_fl <- tigris::counties(state = "FL", cb = TRUE, resolution = "5m", year = acs_year)
+  boundaries <- counties_fl |> filter(GEOID %in% miami_ids) |> select(GEOID) |>
+    sf::st_transform(26917)
+  stopifnot(nrow(boundaries) == 3L, setequal(boundaries$GEOID, miami_ids))
+  tmp_boundary <- tempfile(tmpdir = data_dir, fileext = ".gpkg")
+  sf::st_write(boundaries, tmp_boundary, layer = "counties", quiet = TRUE)
+  fs::file_move(tmp_boundary, miami_boundary_file)
+}
+
+miami_shapes <- sf::st_read(miami_boundary_file, layer = "counties", quiet = TRUE) |>
+  left_join(miami_counties, by = "GEOID", relationship = "one-to-one")
+miami_atlas_map <- ggplot(miami_shapes) +
+  geom_sf(aes(fill = metro_community_share), colour = "white", linewidth = 0.6) +
+  geom_sf_label(aes(label = paste(county, scales::percent(metro_community_share, accuracy = 0.1),
+                                  sep = "\n")), size = 3, fill = "white", linewidth = 0) +
+  scale_fill_gradient(low = "#f2e4c8", high = "#226d66", guide = "none") +
+  labs(title = "Miami metro", subtitle = "Share of the metro’s Trini community in each county") +
+  theme_void(base_size = 11)
+
+patchwork::wrap_plots(ny_atlas_map, miami_atlas_map, widths = c(1.25, 1))
+```
+
+```{r}
+#| label: tbl-atlas-context
+#| tbl-cap: "Household context in the three residential NYC neighborhoods with the largest estimated Trinidadian and Tobagonian populations. Income is the unweighted median of available tract median household incomes (2024 dollars)."
+
+atlas_top_three <- NTA_POPULATION |>
+  sf::st_drop_geometry() |>
+  filter(nta_type == "0", !is.na(trini_estimate)) |>
+  arrange(desc(trini_estimate), nta_code) |>
+  slice_head(n = 3)
+
+atlas_income <- TRACT_DATA |>
+  semi_join(atlas_top_three, by = "nta_code") |>
+  group_by(nta_code) |>
+  summarise(typical_tract_income = median(median_household_income, na.rm = TRUE),
+            .groups = "drop")
+
+atlas_top_three |>
+  left_join(atlas_income, by = "nta_code", relationship = "one-to-one") |>
+  transmute(Neighborhood = nta_name,
+            `Ancestry estimate` = scales::comma(trini_estimate),
+            `Renter share of occupied units` = scales::percent(renter_share, accuracy = 0.1),
+            `Typical tract income` = scales::dollar(typical_tract_income, accuracy = 1)) |>
+  knitr::kable()
+```
+Why you chose this community
+
+I grew up in Queens, where Trinidadian and Guyanese families are part of everyday life, so before making any map I expected South Ozone Park to come out on top.  Also I used to sell internet in that area and got a good feel during my time doing that to see what the surrounding culture is. According to the Census, an estimated 73,583 New York City residents report Trinidadian and Tobagonian ancestry, which is 29.1% of the entire U.S. community. (U.S. Census Bureau, table B04006).  I wanted to see whether the data would match what I already knew from living here.
+
+2. What the NYC map revealed
+
+The map confirmed my hunch, with a twist. South Ozone Park has the largest estimated count at 4,520 people, about 5.6% of its residents. East Flatbush, Farragut in Brooklyn has fewer people (2,778) but a higher share of its neighborhood (8.2%), and it shows up as the darkest area on the map. So the answer depends on what you measure. (U.S. Census Bureau, tables B04006 and B01003). South Ozone Park leads when you count people, but the community is a bigger part of daily life in East Flatbush, Farragut. Housing adds another layer. Renters occupy 30.7% of occupied homes in South Ozone Park, but 84.6% in Crown Heights (North), another neighborhood with a large Trini population. (U.S. Census Bureau, table B25003). These figures describe all households in each neighborhood, not only Trinidadian ones. Still, they show the community lives in very different housing settings, from mostly owner occupied Queens blocks to renter heavy Brooklyn neighborhoods.
+
+3. A person behind the history
+
+The dots and boundaries on my map come from individual lives like Daphne Weekes's. She was a Trinidad born bandleader who moved to the U.S. in 1939 and later judged the steel band competition at the West Indian Day Parade on Eastern Parkway in Brooklyn. Her collection at the Schomburg Center includes an oral history interview about that work. (Schomburg Center, “Daphne Weekes Collection”). Knowing this changes how I read the Brooklyn shading. The darker neighborhoods are also places where a culture has been built, performed, and passed down for generations, not just places with high counts. 
+
+4. What changes when you look beyond NYC
+
+If a reader saw only the name "Miami," they would miss that most of the community isn't in Miami, Dade at all. Of the metro's estimated 21,165 residents with Trinidadian and Tobagonian ancestry, 12,880 (60.9%) live in Broward County, compared with 4,371 (20.7%) in Miami, Dade and 3,914 (18.5%) in Palm Beach. The metro ranks first outside New York by ancestry share, but the scale is much smaller. Even in Broward, the community is only 0.65% of residents, far below the 5–8% shares in New York's densest neighborhoods. (U.S. Census Bureau, tables B04006 and B01003).  What changed my picture most was learning that "where the community lives" has no single answer. It depends on whether you count people or measure share, and on which boundary you draw.
+
+## Works Cited
+
+Schomburg Center for Research in Black Culture. “Daphne Weekes Collection.” Collection guide, Sc MG 741. Manuscripts, Archives and Rare Books Division, The New York Public Library. [Collection overview and biographical information](https://archives.nypl.org/scm/25604).
+
+U.S. Census Bureau. *2020–2024 American Community Survey 5-Year Estimates*. [Table B04006, People Reporting Ancestry](https://data.census.gov/table/ACSDT5Y2024.B04006). The Trinidadian and Tobagonian ancestry estimate uses variable `B04006_103E`.
+
+U.S. Census Bureau. *2020–2024 American Community Survey 5-Year Estimates*. [Table B01003, Total Population](https://data.census.gov/table/ACSDT5Y2024.B01003).
+
+U.S. Census Bureau. *2020–2024 American Community Survey 5-Year Estimates*. [Table B25003, Tenure](https://data.census.gov/table/ACSDT5Y2024.B25003).
+
+U.S. Census Bureau. *2020–2024 American Community Survey 5-Year Estimates*. [Table B19013, Median Household Income in the Past 12 Months (in 2024 Inflation-Adjusted Dollars)](https://data.census.gov/table/ACSDT5Y2024.B19013).
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+ChatGPT was used to help write the code in this project, but all non-code text was generated without the use of any Generative AI tools. Additionally, ChatGPT was used to provide additional background information on the topic and to brainstorm ideas for the final open ended prompt.
+
+
+:::
