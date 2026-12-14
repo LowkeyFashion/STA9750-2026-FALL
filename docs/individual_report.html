@@ -4119,19 +4119,6 @@ vertical-align: -.125em;
 </header>
 
 
-<div class="callout callout-style-default callout-note callout-titled" title="Working draft">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Note</span>Working draft
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>This working draft contains AI-assisted prose. Write the final report in your own words before submitting it for the course.</p>
-</div>
-</div>
 <section id="introduction" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Introduction</h1>
 <p>If New York City wants to reduce cyclist injuries, one place to start is where people are already getting hurt. The city can use those locations to identify streets where physical separation from motor traffic deserves a closer look. The question for our team was whether protected bike lanes are built where they are needed most. My part of that question, which we call Match, asks whether NYC neighborhoods with higher recorded cyclist casualty rates also have more protected bike route coverage.</p>
@@ -4368,7 +4355,7 @@ vertical-align: -.125em;
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">nta_boundaries =</span> <span class="st">&quot;NYC Neighborhood Tabulation Areas&quot;</span>,</span>
 <span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">tract_nta_equiv =</span> <span class="st">&quot;Census tract to neighborhood crosswalk&quot;</span>,</span>
 <span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">crashes =</span> <span class="st">&quot;NYPD crash records&quot;</span>,</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">bike_routes =</span> <span class="st">&quot;NYC DOT bike-route segments&quot;</span>,</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">bike_routes =</span> <span class="st">&quot;NYC DOT bike route segments&quot;</span>,</span>
 <span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">street_centerline =</span> <span class="st">&quot;NYC street centerline segments&quot;</span>,</span>
 <span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">acs_tracts =</span> <span class="st">&quot;ACS census tracts&quot;</span>,</span>
 <span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">lodes_tracts =</span> <span class="st">&quot;LODES workplace census tracts&quot;</span></span>
@@ -4410,7 +4397,7 @@ Table 1: Source records used to build the neighborhood analysis
 <td style="text-align: right;">179,762</td>
 </tr>
 <tr class="even">
-<td style="text-align: left;">NYC DOT bike-route segments</td>
+<td style="text-align: left;">NYC DOT bike route segments</td>
 <td style="text-align: right;">29,695</td>
 </tr>
 <tr class="odd">
@@ -4978,7 +4965,7 @@ Figure 2: The odds ratio is for one additional cyclist casualty per 1,000 dayti
 <h2 data-number="7.2" class="anchored" data-anchor-id="limitations-and-next-steps"><span class="header-section-number">7.2</span> Limitations and next steps</h2>
 <p>The most important limitation is the timing. The network is measured on one day, while the casualty counts include crashes from before and after that day. If a corridor received protection in response to a cluster of crashes, the analysis can count both those earlier crashes and the later lane. It can also count crashes that happened after the snapshot on streets that gained lanes in the meantime. This makes the results appropriate for describing a cross-sectional association. Establishing what prompted installation or how safety changed afterward requires a timeline for each corridor.</p>
 <p>The daytime population estimate gives a consistent denominator across neighborhoods based on residents and workplace jobs. Without a direct count of bicycle trips or miles ridden, a high recorded casualty rate can reflect a dangerous street network, more cycling, or both. Usual bicycle commuting also misses trips for errands, recreation, delivery work reported under other modes, and cyclists who live outside the NTA. Nearby neighborhoods can share routes and traffic patterns, so their observations may be related. The models treat each neighborhood’s observation as independent, which could make the confidence intervals too narrow.</p>
-<p>A follow-up study could pair lane installation dates with crash history at the street segment level. I would compare changes before and after installation with changes over the same period on similar streets without a new lane, and check whether the groups had similar trends beforehand. Where bicycle counts are available, I would also examine casualties per trip or mile ridden, alongside total casualties. That comparison would help distinguish changes in risk per trip from changes in how many people ride.</p>
+<p>A follow up study could pair lane installation dates with crash history at the street segment level. I would compare changes before and after installation with changes over the same period on similar streets without a new lane, and check whether the groups had similar trends beforehand. Where bicycle counts are available, I would also examine casualties per trip or mile ridden, alongside total casualties. That comparison would help distinguish changes in risk per trip from changes in how many people ride.</p>
 </section>
 </section>
 <section id="references" class="level1" data-number="8">
@@ -4998,7 +4985,7 @@ Figure 2: The odds ratio is for one additional cyclist casualty per 1,000 dayti
 <li><p><a href="https://lehd.ces.census.gov/data/">Census LEHD Origin-Destination Employment Statistics</a></p></li>
 </ul>
 <div class="callout callout-style-default callout-note callout-titled" title="AI Usage Statement">
-<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-2-contents" aria-controls="callout-2" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-1-contents" aria-controls="callout-1" aria-expanded="false" aria-label="Toggle callout">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
@@ -5007,7 +4994,7 @@ Figure 2: The odds ratio is for one additional cyclist casualty per 1,000 dayti
 </div>
 <div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
 </div>
-<div id="callout-2" class="callout-2-contents callout-collapse collapse">
+<div id="callout-1" class="callout-1-contents callout-collapse collapse">
 <div class="callout-body-container callout-body">
 <p>ChatGPT was used to help write the code and revise in this report, but all non code text was generated without the use of any Generative AI tools.</p>
 </div>

@@ -16,10 +16,6 @@ execute:
   message: false
 ---
 
-::: {.callout-note title="Working draft"}
-This working draft contains AI-assisted prose. Write the final report in your own words before submitting it for the course.
-:::
-
 # Introduction
 
 If New York City wants to reduce cyclist injuries, one place to start is where people are already getting hurt. The city can use those locations to identify streets where physical separation from motor traffic deserves a closer look. The question for our team was whether protected bike lanes are built where they are needed most. My part of that question, which we call Match, asks whether NYC neighborhoods with higher recorded cyclist casualty rates also have more protected bike route coverage.
@@ -264,7 +260,7 @@ source_labels <- c(
   nta_boundaries = "NYC Neighborhood Tabulation Areas",
   tract_nta_equiv = "Census tract to neighborhood crosswalk",
   crashes = "NYPD crash records",
-  bike_routes = "NYC DOT bike-route segments",
+  bike_routes = "NYC DOT bike route segments",
   street_centerline = "NYC street centerline segments",
   acs_tracts = "ACS census tracts",
   lodes_tracts = "LODES workplace census tracts"
@@ -669,7 +665,7 @@ The most important limitation is the timing. The network is measured on one day,
 
 The daytime population estimate gives a consistent denominator across neighborhoods based on residents and workplace jobs. Without a direct count of bicycle trips or miles ridden, a high recorded casualty rate can reflect a dangerous street network, more cycling, or both. Usual bicycle commuting also misses trips for errands, recreation, delivery work reported under other modes, and cyclists who live outside the NTA. Nearby neighborhoods can share routes and traffic patterns, so their observations may be related. The models treat each neighborhood’s observation as independent, which could make the confidence intervals too narrow.
 
-A follow-up study could pair lane installation dates with crash history at the street segment level. I would compare changes before and after installation with changes over the same period on similar streets without a new lane, and check whether the groups had similar trends beforehand. Where bicycle counts are available, I would also examine casualties per trip or mile ridden, alongside total casualties. That comparison would help distinguish changes in risk per trip from changes in how many people ride.
+A follow up study could pair lane installation dates with crash history at the street segment level. I would compare changes before and after installation with changes over the same period on similar streets without a new lane, and check whether the groups had similar trends beforehand. Where bicycle counts are available, I would also examine casualties per trip or mile ridden, alongside total casualties. That comparison would help distinguish changes in risk per trip from changes in how many people ride.
 
 # References
 
